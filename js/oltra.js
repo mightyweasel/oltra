@@ -127,6 +127,7 @@ const oltra = {
     get_initials_twochar: name => { const parts = name.trim().split(/\s+/); return (parts[0][0] + parts.at(-1)[0]).toUpperCase(); },
     is_closed_caption_text: function(text) { return (text.trim().slice(0,1) === "[" && ( text.trim().slice(-2) === "]." || text.trim().slice(-1) === "]")); },
     format_percent: function(item){ return `${item.toFixed(2)}%`; },
+    escape_html: function(value) { return String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]); },
     load_json: async function(file) {
       if (!file) { return; }
       try {
@@ -151,7 +152,7 @@ const oltra = {
           ? oltra.calc.process_event_transcript_custom(el_parsed)
           : oltra.calc.process_event_transcript_default(el_parsed);
         oltra.ui.render_report(oltra.state.report);
-        oltra.dom.file_frame.innerHTML = `<h2>📑 ${file.name}</h2>`;
+        oltra.dom.file_frame.innerHTML = `<h2>📑 ${oltra.tools.escape_html(file.name)}</h2>`;
       } catch (error) {
         console.error(error);
         oltra.ui.display_error();
@@ -184,7 +185,7 @@ const oltra = {
     },
     repack_vtt_parse: function(vtt) {
       const blocks = vtt.trim().replace(/^\uFEFF/, '').split(/\r?\n\r?\n/);
-      const speakers = {};
+      const speakers = Object.create(null);
       return blocks.map(block => {
         if (/^(WEBVTT|NOTE|STYLE|REGION)(?:\s|$)/.test(block)) { return null; } // Skip header and metadata blocks
         const lines = block.split(/\r?\n/);
@@ -292,10 +293,10 @@ const oltra = {
     },
     make_transcript_entry: function(item) {
       return `<hr /><p>
-        <kbd>${item.language} ${ item.amount != null ? oltra.tools.format_duration(item.amount) : "--" }</kbd>
-        <em>${item.text}</em><br /> 
+        <kbd>${oltra.tools.escape_html(item.language)} ${ item.amount != null ? oltra.tools.format_duration(item.amount) : "--" }</kbd>
+        <em>${oltra.tools.escape_html(item.text)}</em><br /> 
         <small>[${ item.start != null ? oltra.tools.format_duration(item.start) : "--" } - ${ item.end != null ? oltra.tools.format_duration(item.end) : "--" }]</small>
-        <sub>— ${item.speaker}</sub>
+        <sub>— ${oltra.tools.escape_html(item.speaker)}</sub>
         </p>`;
     },
     make_cc_summary: function(alt_lang) {
@@ -304,7 +305,7 @@ const oltra = {
       let alts_html_lang = ``;
       if(alt_lang.music != 0) { alts_html_music = `<p><em>${oltra.i18n.t('music')}:</em> <strong>${ oltra.tools.format_duration(alt_lang["music"]) }</strong></p>`; }
       for (const [category, amount] of Object.entries(alt_lang)) { if (category !== "music") { 
-        alts_html_lang += `<p><em>${category.charAt(0).toUpperCase() + category.slice(1)}:</em> <strong>${oltra.tools.format_duration(amount)}</strong></p>`; } 
+        alts_html_lang += `<p><em>${oltra.tools.escape_html(category.charAt(0).toUpperCase() + category.slice(1))}:</em> <strong>${oltra.tools.format_duration(amount)}</strong></p>`; } 
       }
       if(alts_html_music != `` || alts_html_lang != ``) { alts_html = `<h3>${oltra.i18n.t('other_audio')}</h3>` + alts_html_music + alts_html_lang; }
       return alts_html;
@@ -324,7 +325,7 @@ const oltra = {
 
       for (const [speaker, { en, fr, total }] of Object.entries(item.speakerMetrics)) {
         speakerMetricsHTML += `<tr>
-          <th scope="row"><small>${speaker}</small></th>
+          <th scope="row"><small>${oltra.tools.escape_html(speaker)}</small></th>
           <td><small>${oltra.tools.format_percent( (en/total)*100 )} (${oltra.tools.format_duration(en)})</small></td>
           <td><small>${oltra.tools.format_percent( (fr/total)*100 )} (${oltra.tools.format_duration(fr)})</small></td>
           <td><small>${oltra.tools.format_duration(total)}</small></td>
@@ -419,9 +420,9 @@ const oltra = {
       let enAmount = 0;
       let frAmount = 0;
       let runningAmount = 0;
-      const speakerMetrics = {};
+      const speakerMetrics = Object.create(null);
       const speakerChanges = [];
-      const alt_lang = { "music": 0 };
+      const alt_lang = Object.create(null); alt_lang["music"] = 0;
       const entries = [];
       const data = [];
       let previousLES = 0;
@@ -511,7 +512,7 @@ const oltra = {
           formatter: params => {
             const item = params.data;
             return `<strong>${item.language === 'en' ? oltra.i18n.t('english') : oltra.i18n.t('french')}</strong><br>${oltra.i18n.t('airtime')}: ${oltra.tools.time(item.start.toFixed(0))} - ${oltra.tools.time(item.end.toFixed(0))}<br>
-              ${oltra.i18n.t('duration')}: <strong>${oltra.tools.format_duration(item.amount)}</strong><br>${oltra.i18n.t('speaker')}: ${item.speaker}<br>`;
+              ${oltra.i18n.t('duration')}: <strong>${oltra.tools.format_duration(item.amount)}</strong><br>${oltra.i18n.t('speaker')}: ${oltra.tools.escape_html(item.speaker)}<br>`;
           }
         },
         grid: oltra.config.chart_grid,
@@ -560,7 +561,7 @@ const oltra = {
           formatter: params => {
             const item = params.data;
             return `<strong>${item.language === 'en' ? oltra.i18n.t('english') : oltra.i18n.t('french')}</strong><br>${oltra.i18n.t('airtime')}: ${oltra.tools.time(item.start.toFixed(0))} - ${oltra.tools.time(item.end.toFixed(0))}<br>
-              ${oltra.i18n.t('duration')}: <strong>${oltra.tools.format_duration(item.amount)}</strong><br>${oltra.i18n.t('speaker')}: ${item.speaker}<br>`;
+              ${oltra.i18n.t('duration')}: <strong>${oltra.tools.format_duration(item.amount)}</strong><br>${oltra.i18n.t('speaker')}: ${oltra.tools.escape_html(item.speaker)}<br>`;
           }
         },
         grid: oltra.config.chart_grid,
@@ -602,11 +603,11 @@ const oltra = {
             const index = p[0].dataIndex;
             const [seconds, les, speaker, lang] = data[index];
             const status = les >= 0.85 ? oltra.i18n.t('les_excellent') : les >= 0.7 ? oltra.i18n.t('les_acceptable') : oltra.i18n.t('les_imbalance');
-            return `${oltra.tools.time(seconds.toFixed(0))}<br />${speaker} (${lang})<br />${oltra.i18n.t('les')}: <b>${les}</b> — ${status}`;
+            return `${oltra.tools.time(seconds.toFixed(0))}<br />${oltra.tools.escape_html(speaker)} (${oltra.tools.escape_html(lang)})<br />${oltra.i18n.t('les')}: <b>${les}</b> — ${status}`;
           }
         },
         grid: oltra.config.chart_grid,
-        xAxis: { type: 'value', min: 0, axisLabel: { formatter: oltra.tools.time } }, //name: 'Speaking Time', nameLocation: 'middle', nameGap: 30,
+        xAxis: { type: 'value', min: 0, axisLabel: { formatter: oltra.tools.time } }, 
         yAxis: { type: 'value', min: 0.5, max: 1, name: `${oltra.i18n.t('equilibrium')}`, nameLocation: 'middle', nameGap: 40, nameTextStyle: { fontWeight: 'bold' } },
         series: [{
           type: 'line', data: data, smooth: true, symbol: 'none', lineStyle: { width: 2, color: '#2563eb' },
