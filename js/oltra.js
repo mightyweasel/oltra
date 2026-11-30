@@ -15,7 +15,6 @@ const oltra = {
     oltra.dom.drop_zone.addEventListener("dragleave", function() { oltra.dom.drop_zone.classList.remove("dragging"); });
     oltra.dom.drop_zone.addEventListener("drop", function(event) { event.preventDefault(); oltra.dom.drop_zone.classList.remove("dragging"); const file = event.dataTransfer.files[0]; oltra.tools.load_json(file); });
     oltra.dom.lang_toggle.addEventListener('click', function(event) { event.preventDefault(); const nextLang = oltra.state.ui_lang === 'en' ? 'fr' : 'en'; oltra.ui.set_language(nextLang); });
-    oltra.state.alt_lang = { "music": 0 }; 
     oltra.charting.set_les_timeline_options();
     oltra.i18n.translate_ui();
   },
@@ -34,11 +33,7 @@ const oltra = {
   },
   state: {
     ui_lang: 'en',
-    alt_lang: {},
-    LES_calcstore: { "format_LES_previous_LES": 0 },
-    data: [],
-    segments_lang: [],
-    segments_speaker: [],
+    report: null,
   },
   i18n: {
     t: function(key) {
@@ -147,9 +142,15 @@ const oltra = {
         if(isValidSRT) { el_parsed = oltra.tools.repack_srt_as_json(text); }
         else if(isValidVTT) { el_parsed = oltra.tools.repack_vtt_as_json(text); } 
         else { el_parsed = JSON.parse(text); }
-        if (Array.isArray(el_parsed.segments)) { oltra.calc.process_event_transcript_custom(el_parsed); } 
-        else if (Array.isArray(el_parsed.transcripts)) { oltra.calc.process_event_transcript_default(el_parsed); }
-        else { throw new Error("Invalid transcript format: Expected structures not found."); }
+        if (!Array.isArray(el_parsed.segments) && !Array.isArray(el_parsed.transcripts)) {
+          throw new Error("Invalid transcript format: Expected structures not found.");
+        }
+        oltra.ui.clear_report();
+        oltra.ui.dismiss_error();
+        oltra.state.report = Array.isArray(el_parsed.segments)
+          ? oltra.calc.process_event_transcript_custom(el_parsed)
+          : oltra.calc.process_event_transcript_default(el_parsed);
+        oltra.ui.render_report(oltra.state.report);
         oltra.dom.file_frame.innerHTML = `<h2>📑 ${file.name}</h2>`;
       } catch (error) {
         console.error(error);
@@ -248,24 +249,33 @@ const oltra = {
       if (!oltra.i18n.translations[lang]) return;
       oltra.state.ui_lang = lang;
       oltra.i18n.translate_ui();
-      document.getElementById('language-toggle').textContent = lang === 'en' ? 'Français' : 'English';
-    
-      oltra.charting.cache.chart.setOption({
-        yAxis: { name: oltra.i18n.t('equilibrium') }
-      });
-      const languageChart = oltra.charting.cache.languageTimelineChart;
-      if (languageChart.getOption()?.xAxis?.length && languageChart.getOption()?.yAxis?.length) {
-        languageChart.setOption({
-          yAxis: { name: oltra.i18n.t('language') }
-        });
+      oltra.dom.lang_toggle.textContent = lang === 'en' ? 'Français' : 'English';
+      if (oltra.state.report) {
+        oltra.ui.render_report(oltra.state.report);
+      } else {
+        oltra.charting.set_les_timeline_options();
       }
-      const speakerChart = oltra.charting.cache.speakerTimelineChart;
-      if (speakerChart.getOption()?.xAxis?.length && speakerChart.getOption()?.yAxis?.length) {
-        speakerChart.setOption({
-          xAxis: { name: oltra.i18n.t('speaking_time') },
-          yAxis: { name: oltra.i18n.t('speaker') }
-        });
-      }
+    },
+    render_report: function(report) {
+      oltra.dom.transcript_frame.innerHTML = report.entries.map(item =>
+        oltra.ui.make_transcript_entry(item) + oltra.ui.make_LES(item, "badge")
+      ).join('');
+      oltra.dom.analysis_frame.innerHTML = oltra.ui.make_analysis_entry(report.summary);
+      oltra.dom.cc_frame.innerHTML = oltra.ui.make_cc_summary(report.alt_lang);
+      oltra.dom.speakertimeline.style.setProperty('--height-multiplier', Math.ceil(Object.keys(report.summary.speakerMetrics).length / 5));
+      oltra.charting.set_les_timeline_options(report);
+      oltra.charting.update_chart(report);
+      oltra.charting.set_language_timeline_options(report);
+      oltra.charting.set_speaker_timeline_options(report);
+      oltra.ui.display_chart();
+    },
+    clear_report: function() {
+      oltra.state.report = null;
+      oltra.dom.transcript_frame.innerHTML = "";
+      oltra.dom.cc_frame.innerHTML = "";
+      oltra.dom.analysis_frame.innerHTML = "";
+      oltra.dom.file_frame.innerHTML = "";
+      oltra.ui.hide_chart();
     },
     display_error: function() { oltra.dom.error_alert.style.display='block'; },
     dismiss_error: function() { oltra.dom.error_alert.style.display='none'; },
@@ -288,35 +298,29 @@ const oltra = {
         <sub>— ${item.speaker}</sub>
         </p>`;
     },
-    make_cc_summary: function() {
+    make_cc_summary: function(alt_lang) {
       let alts_html = ``; 
       let alts_html_music = ``; 
       let alts_html_lang = ``;
-      if(oltra.state.alt_lang.music != 0) { alts_html_music = `<p><em>${oltra.i18n.t('music')}:</em> <strong>${ oltra.tools.format_duration(oltra.state.alt_lang["music"]) }</strong></p>`; }
-      for (const [category, amount] of Object.entries(oltra.state.alt_lang)) { if (category !== "music") { 
+      if(alt_lang.music != 0) { alts_html_music = `<p><em>${oltra.i18n.t('music')}:</em> <strong>${ oltra.tools.format_duration(alt_lang["music"]) }</strong></p>`; }
+      for (const [category, amount] of Object.entries(alt_lang)) { if (category !== "music") { 
         alts_html_lang += `<p><em>${category.charAt(0).toUpperCase() + category.slice(1)}:</em> <strong>${oltra.tools.format_duration(amount)}</strong></p>`; } 
       }
       if(alts_html_music != `` || alts_html_lang != ``) { alts_html = `<h3>${oltra.i18n.t('other_audio')}</h3>` + alts_html_music + alts_html_lang; }
       return alts_html;
     },
-    make_LES: function(item,mode){
-      if(mode === "undefined") { mode = "default"; }
-      let LES = oltra.calc.calculate_LES(item); //1.0 - (2.0 * (Math.abs((item.enAmount/(item.enAmount + item.frAmount))-0.5)));
-      let LES_delta = LES - oltra.state.LES_calcstore.format_LES_previous_LES;
-      oltra.state.LES_calcstore.format_LES_previous_LES = LES;
-      let LES_pkg = oltra.calc.get_LES_rank(LES);
+    make_LES: function(item,mode = "default"){
+      const LES = item.les;
       let htmlReturn = "";
       if(mode == "badge") {
-        htmlReturn = `<mark>⚖️∆${oltra.i18n.t('les')} ${oltra.tools.formatter.format(LES_delta.toFixed(2))}</mark> <mark>🎯${oltra.i18n.t('les')} ${LES.toFixed(2)} ${LES_pkg.rank}</mark>`;
+        htmlReturn = `<mark>⚖️∆${oltra.i18n.t('les')} ${oltra.tools.formatter.format(item.les_delta.toFixed(2))}</mark> <mark>🎯${oltra.i18n.t('les')} ${LES.toFixed(2)} ${oltra.i18n.t(item.les_rank)}</mark>`;
       } else {
-        htmlReturn = `<blockquote><kbd>🎯${oltra.i18n.t('les_full')} ${LES.toFixed(2)}</kbd><br />${LES_pkg.summary}</blockquote>`;
+        htmlReturn = `<blockquote><kbd>🎯${oltra.i18n.t('les_full')} ${LES.toFixed(2)}</kbd><br />${oltra.config.LES_ranges(item.les_rank)}</blockquote>`;
       }
       return htmlReturn; 
     },
     make_analysis_entry: function(item) {
       let speakerMetricsHTML = "";
-      let speaker_chart_height_multiplier = Math.ceil(Object.entries(item.speakerMetrics).length / 5);
-      oltra.dom.speakertimeline.style.setProperty('--height-multiplier', speaker_chart_height_multiplier);
 
       for (const [speaker, { en, fr, total }] of Object.entries(item.speakerMetrics)) {
         speakerMetricsHTML += `<tr>
@@ -358,26 +362,12 @@ const oltra = {
     },
   },
   calc: {
-    add_metric: function(seconds, les, speaker, lang) { oltra.state.data.push([seconds, les, speaker, lang]); },
-    clear_analysis: function() {
-      // dom
-      oltra.dom.transcript_frame.innerHTML = "";
-      oltra.dom.cc_frame.innerHTML = "";
-      oltra.dom.analysis_frame.innerHTML = "";
-      oltra.dom.file_frame.innerHTML = "";
-      // vals
-      oltra.state.alt_lang = {};
-      oltra.state.data.length = 0;
-      oltra.state.LES_calcstore.format_LES_previous_LES = 0;
-      oltra.state.segments_lang.length = 0;
-      oltra.state.segments_speaker.length = 0;
-    },
-    calc_cc_metric: function(item){
+    calc_cc_metric: function(item, alt_lang){
       const normalizedText = item.text.toLowerCase();
       const musicChunks = ["music", "chime", "musique", "générique", "generic", "jingle"];
       const containsMusic = musicChunks.some(chunk => normalizedText.includes(chunk));
       if(containsMusic == true) {
-        oltra.state.alt_lang["music"] += item.amount;
+        alt_lang["music"] += item.amount;
         return;
       }
       
@@ -386,7 +376,7 @@ const oltra = {
 
       for (const language of languages) {
         const category = `${language}`;
-        oltra.state.alt_lang[category] = (oltra.state.alt_lang[category] || 0) + item.amount;
+        alt_lang[category] = (alt_lang[category] || 0) + item.amount;
       }
     },
     calculate_LES: function(item){
@@ -398,11 +388,9 @@ const oltra = {
       if(LES >= 0.85) { LES_rank = "les_excellent"; } 
       else if(LES < 0.85 && LES >= 0.70) { LES_rank = "les_acceptable"; } 
       else if(LES < 0.70) { LES_rank = "les_imbalance"; }
-      return { "rank": `${oltra.i18n.t(LES_rank)}`, "summary": oltra.config.LES_ranges(LES_rank) };
+      return LES_rank;
     },
     process_event_transcript_custom: function(el_parsed) {
-      oltra.calc.clear_analysis();
-      oltra.ui.dismiss_error();
       const result = el_parsed.segments.map(transcript => {
         return {
           text: transcript.text,
@@ -411,11 +399,9 @@ const oltra = {
           speaker: transcript.speaker.name
         };
       });
-      oltra.calc.generate_metrics(result);
+      return oltra.calc.generate_metrics(result);
     },
     process_event_transcript_default: function(el_parsed) {
-      oltra.calc.clear_analysis();
-      oltra.ui.dismiss_error();
       const result = el_parsed.transcripts.map(transcript => {
         const words = (transcript.words ?? []).filter(word => word.type === "word");
         return {
@@ -425,7 +411,7 @@ const oltra = {
           speaker: words[0]?.speaker_id
         };
       });
-      oltra.calc.generate_metrics(result);
+      return oltra.calc.generate_metrics(result);
     },
     generate_metrics: function(result) {
       let enWords = 0;
@@ -435,7 +421,10 @@ const oltra = {
       let runningAmount = 0;
       const speakerMetrics = {};
       const speakerChanges = [];
-      oltra.state.alt_lang = { "music": 0 }; 
+      const alt_lang = { "music": 0 };
+      const entries = [];
+      const data = [];
+      let previousLES = 0;
       
       result.forEach((item, index) => {
         const amount = (item.end != null && item.start != null) ? (item.end - item.start) : 0;
@@ -443,15 +432,9 @@ const oltra = {
           oltra.calc.calc_cc_metric({
             text: item.text, language: item.language,
             start: item.start, end: item.end, amount: amount, speaker: item.speaker
-          });
+          }, alt_lang);
           return;
         }
-        oltra.dom.transcript_frame.insertAdjacentHTML("beforeend", 
-          oltra.ui.make_transcript_entry({
-            text: item.text, language: item.language,
-            start: item.start, end: item.end, amount: amount, speaker: item.speaker
-          })
-        );
         if (!speakerMetrics[item.speaker]) { speakerMetrics[item.speaker] = { en: 0, fr: 0, total: 0 }; }
         if (item.language === "en") { enWords += item.text.split(/\s+/).length; enAmount += amount; speakerMetrics[item.speaker].en += amount; speakerMetrics[item.speaker].total += amount; } 
         else if (item.language === "fr") { frWords += item.text.split(/\s+/).length; frAmount += amount; speakerMetrics[item.speaker].fr += amount; speakerMetrics[item.speaker].total += amount; }
@@ -462,77 +445,64 @@ const oltra = {
         }
         
         runningAmount += amount;
-        oltra.calc.add_metric(runningAmount, oltra.calc.calculate_LES({ "enAmount": enAmount, "frAmount": frAmount }).toFixed(2), item.speaker, item.language);
-
-        oltra.dom.transcript_frame.insertAdjacentHTML("beforeend", oltra.ui.make_LES({ "enAmount": enAmount, "frAmount": frAmount, "total": runningAmount },"badge"));
+        const les = oltra.calc.calculate_LES({ enAmount, frAmount });
+        data.push([runningAmount, les.toFixed(2), item.speaker, item.language]);
+        entries.push({ ...item, amount, les, les_delta: les - previousLES, les_rank: oltra.calc.get_LES_rank(les) });
+        previousLES = les;
       });
 
       const total = enAmount + frAmount;
       const enPercent = (enAmount / total) * 100;
       const frPercent = (frAmount / total) * 100;
 
-      //console.log(`English words: ${enWords}, French words: ${frWords}`);
-      
-      oltra.dom.analysis_frame.insertAdjacentHTML("beforeend", oltra.ui.make_analysis_entry({ enPercent, enAmount, frPercent, frAmount, total, speakerMetrics, enWords, frWords }));
-      oltra.charting.update_chart(speakerChanges);
-      oltra.charting.update_language_timeline(result);
-      oltra.charting.update_speaker_timeline(result);
-      oltra.dom.cc_frame.insertAdjacentHTML("beforeend", oltra.ui.make_cc_summary());
+      const les = oltra.calc.calculate_LES({ enAmount, frAmount });
+      return {
+        summary: { enPercent, enAmount, frPercent, frAmount, total, speakerMetrics, enWords, frWords, les, les_rank: oltra.calc.get_LES_rank(les) },
+        entries, data, alt_lang, speakerChanges,
+        segments: oltra.calc.generate_timeline_segments(result)
+      };
+    },
+    generate_timeline_segments: function(result) {
+      const segments = [];
+      let runningAmount = 0;
+      result.forEach(item => {
+        if (oltra.tools.is_closed_caption_text(item.text) == true || (item.language !== 'en' && item.language !== 'fr') || item.start == null || item.end == null || item.end <= item.start) { return; }
+        const amount = item.end - item.start;
+        const endAirtime = runningAmount + amount;
+        segments.push({ start: runningAmount, end: endAirtime, amount, language: item.language, speaker: item.speaker });
+        runningAmount = endAirtime;
+      });
+      return segments;
     },
   },
   charting: {
     cache: {
-      chart: null, //echarts.init(oltra.dom.chart),
-      languageTimelineChart: null, //echarts.init(oltra.dom.langtimeline),
-      speakerTimelineChart: null, //echarts.init(oltra.dom.speakertimeline)
+      chart: null, 
+      languageTimelineChart: null,
+      speakerTimelineChart: null,
     },
-    update_chart: function(speakerChanges) {
-      const displayData = oltra.state.data.map(([x, y, z]) => [x, Math.max(y, 0.5), z]);
+    update_chart: function(report) {
+      const displayData = report.data.map(([x, y, z]) => [x, Math.max(y, 0.5), z]);
       oltra.charting.cache.chart.setOption({
-        xAxis: { max: oltra.state.data.length ? oltra.state.data.at(-1)[0].toFixed(0) : 0 },
+        xAxis: { max: report.data.length ? report.data.at(-1)[0].toFixed(0) : 0 },
         series: [{ 
           data: displayData,
           markLine: {
             symbol: ['none', 'none'], silent: false,
             lineStyle: { color: '#2563eb', width: 1, type: 'dashed' },
             label: { show: true, position: 'insideEndTop', formatter: params => params.name },
-            data: speakerChanges.map(([x, y, speaker]) => ({
-              xAxis: x //,name: speaker
+            data: report.speakerChanges.map(([x, y, speaker]) => ({
+              xAxis: x 
             }))
           }
         }]
       });
-      oltra.ui.display_chart();
     },
-    update_language_timeline: function(result) {
-      let runningAmount = 0;
-      result.forEach(item => {
-        if (oltra.tools.is_closed_caption_text(item.text) == true || (item.language !== 'en' && item.language !== 'fr') || item.start == null || item.end == null || item.end <= item.start) { return; }
-        const amount = item.end - item.start;
-        const startAirtime = runningAmount;
-        const endAirtime = runningAmount + amount;
-        oltra.state.segments_lang.push({ start: startAirtime, end: endAirtime, amount: amount, language: item.language, speaker: item.speaker });
-        runningAmount = endAirtime;
-      });
-      oltra.charting.set_language_timeline_options();
-    },
-    update_speaker_timeline: function(result) {
-      let runningAmount = 0;
-      result.forEach(item => {
-        if (oltra.tools.is_closed_caption_text(item.text) == true || (item.language !== 'en' && item.language !== 'fr') || item.start == null || item.end == null || item.end <= item.start) { return; }
-        const amount = item.end - item.start;
-        const startAirtime = runningAmount;
-        const endAirtime = runningAmount + amount;
-        oltra.state.segments_speaker.push({ start: startAirtime, end: endAirtime, amount: amount, language: item.language, speaker: item.speaker });
-        runningAmount = endAirtime;
-      });
-      oltra.charting.set_speaker_timeline_options();
-    },
-    set_speaker_timeline_options: function() {
+    set_speaker_timeline_options: function(report) {
       oltra.charting.cache.speakerTimelineChart.setOption({
         animation: false,
         xAxis: { 
-          max: oltra.state.data.length ? oltra.state.data.at(-1)[0].toFixed(0) : 0, axisLabel: { formatter: oltra.tools.time },
+          max: report.data.length ? report.data.at(-1)[0].toFixed(0) : 0, axisLabel: { formatter: oltra.tools.time },
           axisLine: { show: true },
           name: `${oltra.i18n.t('speaking_time')}`, nameLocation: 'middle', nameGap: 30, nameTextStyle: { fontWeight: 'bold' } 
         },
@@ -545,7 +515,7 @@ const oltra = {
           }
         },
         grid: oltra.config.chart_grid,
-        yAxis: { name: `${oltra.i18n.t('speaker')}`, nameLocation: 'middle', //nameGap: 40, 
+        yAxis: { name: `${oltra.i18n.t('speaker')}`, nameLocation: 'middle', 
           type: 'category', 
           inverse: true, axisTick: { show: false },
           nameTextStyle: { fontWeight: 'bold' }, 
@@ -572,19 +542,18 @@ const oltra = {
             };
           },
           encode: { x: [0, 1], y: 2 },
-          data: oltra.state.segments_speaker.map(item => ({
-            value: [ item.start, item.end, item.speaker],//item.language === 'en' ? 0 : 1 ],
+          data: report.segments.map(item => ({
+            value: [ item.start, item.end, item.speaker],
             language: item.language, speaker: item.speaker, start: item.start, end: item.end, amount: item.amount
           }))
         }]
       });
     },
-    set_language_timeline_options: function() {
+    set_language_timeline_options: function(report) {
       oltra.charting.cache.languageTimelineChart.setOption({
         animation: false,
         xAxis: { 
-          max: oltra.state.data.length ? oltra.state.data.at(-1)[0].toFixed(0) : 0, axisLabel: { formatter: oltra.tools.time }//,
-          //name: 'Speaking Time', nameLocation: 'middle', nameGap: 30
+          max: report.data.length ? report.data.at(-1)[0].toFixed(0) : 0, axisLabel: { formatter: oltra.tools.time }
         },
         tooltip: {
           trigger: 'item',
@@ -611,26 +580,27 @@ const oltra = {
               shape: {
                 x: startCoord[0], y: startCoord[1] - height / 2,
                 width: Math.max(endCoord[0] - startCoord[0], 2), height: height,
-                r: 0//3
+                r: 0
               },
               style: { fill: category === 0 ? '#ef4444' : '#2563eb', opacity: 0.85 }
             };
           },
           encode: { x: [0, 1], y: 2 },
-          data: oltra.state.segments_lang.map(item => ({
+          data: report.segments.map(item => ({
             value: [ item.start, item.end, item.language === 'en' ? 0 : 1 ],
             language: item.language, speaker: item.speaker, start: item.start, end: item.end, amount: item.amount
           }))
         }]
       });
     },
-    set_les_timeline_options: function() {
+    set_les_timeline_options: function(report = null) {
+      const data = report ? report.data : [];
       oltra.charting.cache.chart.setOption({
         tooltip: {
           trigger: 'axis', axisPointer: { type: 'line' },
           formatter: p => {
             const index = p[0].dataIndex;
-            const [seconds, les, speaker, lang] = oltra.state.data[index];
+            const [seconds, les, speaker, lang] = data[index];
             const status = les >= 0.85 ? oltra.i18n.t('les_excellent') : les >= 0.7 ? oltra.i18n.t('les_acceptable') : oltra.i18n.t('les_imbalance');
             return `${oltra.tools.time(seconds.toFixed(0))}<br />${speaker} (${lang})<br />${oltra.i18n.t('les')}: <b>${les}</b> — ${status}`;
           }
@@ -639,7 +609,7 @@ const oltra = {
         xAxis: { type: 'value', min: 0, axisLabel: { formatter: oltra.tools.time } }, //name: 'Speaking Time', nameLocation: 'middle', nameGap: 30,
         yAxis: { type: 'value', min: 0.5, max: 1, name: `${oltra.i18n.t('equilibrium')}`, nameLocation: 'middle', nameGap: 40, nameTextStyle: { fontWeight: 'bold' } },
         series: [{
-          type: 'line', data: oltra.state.data, smooth: true, symbol: 'none', lineStyle: { width: 2, color: '#2563eb' },
+          type: 'line', data: data, smooth: true, symbol: 'none', lineStyle: { width: 2, color: '#2563eb' },
           markArea: {
             silent: true, itemStyle: { opacity: .12 },
             data: [
